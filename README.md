@@ -25,7 +25,7 @@ Not only code. Decks, documents, reports, spreadsheets, models, research briefs,
 ## Install
 
 ```bash
-git clone https://github.com/YOUR-USERNAME/used-to-take.git
+git clone https://github.com/tarhounikhalil-yb/used-to-take.git
 mkdir -p ~/.claude/skills
 cp -r used-to-take/skills/used-to-take ~/.claude/skills/
 ```
