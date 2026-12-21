@@ -6,15 +6,11 @@ If you catch yourself saying that after every Claude session, and then doing the
 
 When you finish a deliverable, it tells you what the work used to take before AI, what it took today, and what the difference is worth in a unit you can picture.
 
-```
-⏱  Used to take: 16–40 h   (landing page · standard: copy from scratch, responsive, working form)
-    Today: 1 h 10 m session + ~4 h review
-    Saved: ~23 h. That's Madrid → New York almost three times.
-    Total so far: 212 h saved · 64 h bonus
-    Card: ~/.claude/used-to-take/cards/2026-12-16-landing-page.svg
-```
+It shows you a card, and one line:
 
-And it draws you a card.
+```
+Saved ~23 h: Madrid → New York, 2.7 times. Total so far: 212 h saved, 64 h bonus.
+```
 
 ![Four sample cards: a flight map, a running track, working weeks and a trip to the Moon](assets/cards.png)
 
@@ -30,17 +26,20 @@ mkdir -p ~/.claude/skills
 cp -r used-to-take/skills/used-to-take ~/.claude/skills/
 ```
 
-Restart Claude Code. No hooks, no account, no telemetry. Cards need `python3` (standard library only); without it you still get the text.
+Restart Claude Code. No hooks, no account, no telemetry. Cards need `python3` (standard library only); without it you get the one-line result.
+
+Copy the whole folder, including `scripts/`. Without the script there is no card.
+
+**In the Claude app:** zip the `skills/used-to-take` folder, rename it `used-to-take.skill`, and add it as a skill. The card works there; the running total does not carry over between chats, because the log lives in each chat's own workspace.
 
 ## Use
 
-- **Automatic**: finish something and it prints once.
+- **Automatic**: finish something and the card appears once.
 - **On demand**: `/used-to-take`
-- **Open the last card**: `/used-to-take card`
+- **The numbers behind the card**: `/used-to-take text`
 - **Your running total**: `/used-to-take total`
 - **Reclassify the last entry**: reply `bonus` or `saved`
 - **Your own baseline**: say "this used to take me two days" and it uses that instead of the table.
-- **Text only**: say "no cards".
 
 ## How the number is made
 
@@ -49,11 +48,11 @@ saved = pre-AI baseline − session time − review allowance
 ```
 
 1. **Evidence.** The skill counts what was actually produced: slides, pages, tabs, formulas, files, outside services, whether the content was supplied or written, whether the design was custom.
-2. **Tier.** It matches that evidence to light, standard or heavy for the deliverable. A one-file script with one input is 1–2 hours. The same script with an API, error handling and config is 3–5. Add authentication, scheduling and retries and it is 6–10. You see the tier and the signals that decided it on the first line.
+2. **Tier.** It matches that evidence to light, standard or heavy for the deliverable. A one-file script with one input is 1–2 hours. The same script with an API, error handling and config is 3–5. Add authentication, scheduling and retries and it is 6–10. The tier is printed on the card.
 3. **Session time.** Read from the session transcript, ignoring gaps over 5 minutes.
 4. **Review allowance.** 15% of the baseline, for the checking and polishing you still do afterwards.
 
-It reports a range first and a single number second, and it never rounds up.
+The model only judges the tier and the session time. A small script does the arithmetic, picks the unit, keeps the log and draws the card, so each run costs few tokens. It never rounds up.
 
 ## Cards
 
@@ -75,6 +74,8 @@ You can also make one by hand:
 python3 ~/.claude/skills/used-to-take/scripts/card.py --saved 23 --unit madrid-new-york \
   --deliverable "Landing page with signup form" --low 16 --high 40
 ```
+
+The unit rotates, so you do not get the same drawing three times in a row.
 
 SVG opens in any browser. To post one, export it to PNG from the browser or any design tool.
 
