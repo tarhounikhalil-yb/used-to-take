@@ -4,14 +4,16 @@
 Renders one shareable SVG card (1080 x 1350) for a logged deliverable.
 Standard library only. Example:
 
-  python3 card.py --saved 22.6 --unit madrid-new-york \
-      --deliverable "Landing page with signup form" \
-      --low 16 --high 40 --session-min 70 --review-h 4.2 --total-saved 212
+  python3 card.py --log --deliverable "Landing page with signup form" \
+      --category landing-page --tier standard --low 16 --high 40 --session-min 70
 
-Prints the path of the file it wrote.
+Give it the baseline range and the session time. It works out the review
+allowance, the hours saved, the fun unit and the running total, appends one
+line to the log, writes the card, and prints a short summary with the path.
 """
 import argparse
 import datetime
+import json
 import math
 import os
 import re
@@ -49,15 +51,15 @@ def num(x):
     return s[:-2] if s.endswith(".0") else s
 
 
-def auto_unit(saved):
-    """Pick the largest unit that still gives a count of at least 1."""
-    best = "sitcom"
-    for uid, (hours, *_rest) in sorted(UNITS.items(), key=lambda kv: kv[1][0]):
-        if uid in ("sitcom", "lotr", "sleep"):
-            continue
-        if saved / hours >= 1:
-            best = uid
-    return best
+def pick_unit(saved, recent=()):
+    """Largest unit that gives a count between 1 and 20, skipping recently used ones."""
+    by_size = sorted(UNITS, key=lambda u: UNITS[u][0], reverse=True)
+    for lo in (1, 0.5):
+        for skip in (recent, ()):
+            for uid in by_size:
+                if uid not in skip and lo <= saved / UNITS[uid][0] <= 20:
+                    return uid
+    return "workmonth" if saved > 168 else "sitcom"
 
 
 def text(x, y, s, size, fill=INK, font=SANS, weight="400", anchor="start", spacing=0):
@@ -206,7 +208,7 @@ def hm(minutes):
 
 
 def build(a):
-    unit = a.unit or auto_unit(a.saved)
+    unit = a.unit or pick_unit(a.saved, getattr(a, "recent", ()))
     hours, renderer, phrase, caption = UNITS[unit]
     count = a.count if a.count is not None else a.saved / hours
     n = num(count)
@@ -256,7 +258,8 @@ def build(a):
         o.append(text(x, 1072, value, 32, INK, SANS, "700"))
     if a.deliverable:
         d = a.deliverable if len(a.deliverable) <= 54 else a.deliverable[:53].rstrip() + "…"
-        o.append(text(80, 1150, "FOR", 19, MUTED, MONO, "400", "start", 3))
+        label = " · ".join(x.upper() for x in ("for", a.category, a.tier) if x)
+        o.append(text(80, 1150, label, 19, MUTED, MONO, "400", "start", 3))
         o.append(text(80, 1196, d, 32, INK, SANS, "500"))
     # footer
     o.append(f'<line x1="80" y1="1250" x2="1000" y2="1250" stroke="{RULE}" stroke-width="2"/>')
@@ -266,31 +269,92 @@ def build(a):
     return unit, date, "".join(o)
 
 
+def load_log(folder):
+    path = os.path.join(folder, "log.jsonl")
+    entries = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    entries.append(json.loads(line))
+                except ValueError:
+                    pass
+    return path, entries
+
+
 def main():
-    p = argparse.ArgumentParser(description="Render a used-to-take card as SVG.")
-    p.add_argument("--saved", type=float, required=True, help="hours saved (headline number)")
-    p.add_argument("--unit", choices=sorted(UNITS), help="fun unit id; picked automatically if omitted")
-    p.add_argument("--count", type=float, help="override the unit count")
+    p = argparse.ArgumentParser(description="Work out time saved, log it, and render a used-to-take card as SVG.")
     p.add_argument("--deliverable")
+    p.add_argument("--category", help="deliverable id from baselines.md")
+    p.add_argument("--tier", choices=["light", "standard", "heavy"])
+    p.add_argument("--signals", help="comma-separated signals that decided the tier")
     p.add_argument("--low", type=float, help="baseline low, hours")
     p.add_argument("--high", type=float, help="baseline high, hours")
     p.add_argument("--session-min", type=float, dest="session_min")
-    p.add_argument("--review-h", type=float, dest="review_h")
-    p.add_argument("--total-saved", type=float, dest="total_saved")
+    p.add_argument("--review-h", type=float, dest="review_h", help="defaults to 15%% of the baseline midpoint")
+    p.add_argument("--saved", type=float, help="hours saved; worked out from the baseline if omitted")
     p.add_argument("--kind", choices=["saved", "bonus"], default="saved")
+    p.add_argument("--unit", choices=sorted(UNITS), help="fun unit id; picked automatically if omitted")
+    p.add_argument("--count", type=float, help="override the unit count")
+    p.add_argument("--total-saved", type=float, dest="total_saved")
+    p.add_argument("--log", action="store_true", help="append this deliverable to the log and show the running total")
+    p.add_argument("--dir", default="~/.claude/used-to-take", help="where the log and cards live")
     p.add_argument("--date")
-    p.add_argument("--out", help="output file; defaults to ~/.claude/used-to-take/cards/")
+    p.add_argument("--out", help="output file; defaults to <dir>/cards/")
     a = p.parse_args()
+
+    if a.saved is None:
+        if a.low is None or a.high is None or a.session_min is None:
+            p.error("give --saved, or --low, --high and --session-min")
+        mid = (a.low + a.high) / 2
+        if a.review_h is None:
+            a.review_h = round(0.15 * mid, 1)
+        a.saved = round(mid - a.session_min / 60 - a.review_h, 1)
+
+    folder = os.path.expanduser(a.dir)
+    log_path, entries = load_log(folder)
+    a.recent = [e.get("unit") for e in entries[-3:]]
+    saved_total = sum(e.get("saved_h", 0) for e in entries if e.get("kind") != "bonus")
+    bonus_total = sum(e.get("saved_h", 0) for e in entries if e.get("kind") == "bonus")
+
+    if a.saved < 0.5:
+        print("About even this time: under 30 minutes saved, so nothing was logged and no card was made.")
+        return
+
+    if a.log:
+        if a.kind == "bonus":
+            bonus_total += a.saved
+        else:
+            saved_total += a.saved
+        if a.total_saved is None:
+            a.total_saved = saved_total
 
     unit, date, svg = build(a)
     out = a.out
     if not out:
-        folder = os.path.expanduser("~/.claude/used-to-take/cards")
         slug = re.sub(r"[^a-z0-9]+", "-", (a.deliverable or unit).lower()).strip("-")[:40] or unit
-        out = os.path.join(folder, f"{date}-{slug}.svg")
+        out = os.path.join(folder, "cards", f"{date}-{slug}.svg")
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         f.write(svg)
+
+    if a.log:
+        entry = {"date": date, "deliverable": a.deliverable, "category": a.category, "tier": a.tier,
+                 "signals": [x.strip() for x in (a.signals or "").split(",") if x.strip()],
+                 "baseline_low_h": a.low, "baseline_high_h": a.high, "session_min": a.session_min,
+                 "review_h": a.review_h, "saved_h": a.saved, "kind": a.kind, "unit": unit,
+                 "card": os.path.basename(out)}
+        os.makedirs(folder, exist_ok=True)
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    hours, _r, phrase, _c = UNITS[unit]
+    n = num(a.count if a.count is not None else a.saved / hours)
+    word = "Bonus" if a.kind == "bonus" else "Saved"
+    line = f"{word}: ~{num(a.saved)} h = " + phrase.format(n=n)
+    if a.log:
+        line += f" | Total: {num(saved_total)} h saved, {num(bonus_total)} h bonus"
+    print(line)
     print(out)
 
 
